@@ -38,6 +38,7 @@
       <button class="tab is-active" data-tab="calendar" role="tab" type="button">Calendar</button>
       <button class="tab" data-tab="deals" role="tab" type="button">Deals</button>
       <button class="tab" data-tab="library" role="tab" type="button">Library</button>
+      <button class="tab" data-tab="watches" role="tab" type="button" id="watches-tab" hidden>Watches</button>
     </nav>
 
     <main>
@@ -133,6 +134,7 @@
               <p class="meta" id="grid-meta"></p>
             </div>
             <div class="actions">
+              <button class="btn btn-ghost btn-small" type="button" id="watch-btn" hidden>Watch</button>
               <button class="btn btn-ghost btn-small" type="button" id="export-csv">CSV</button>
             </div>
           </div>
@@ -216,6 +218,20 @@
           <div id="library"></div>
         </section>
       </section>
+
+      <!-- Watches (price alerts feature flag) -->
+      <section class="view" id="view-watches">
+        <section class="panel">
+          <div class="panel-head">
+            <div>
+              <h2>Watches</h2>
+              <p class="meta" id="watches-meta"></p>
+            </div>
+          </div>
+          <p class="error" id="watches-error" hidden></p>
+          <div id="watches"></div>
+        </section>
+      </section>
     </main>
 
     <footer class="foot">
@@ -233,6 +249,21 @@
         <div class="actions">
           <button class="btn btn-ghost" value="cancel" type="submit">Close</button>
           <button class="btn btn-primary" value="save" type="submit" id="key-save">Connect</button>
+        </div>
+      </form>
+    </dialog>
+
+    <dialog id="watch-dialog">
+      <form method="dialog" class="dialog-form">
+        <h2>Watch this route</h2>
+        <p id="watch-route"></p>
+        <p class="hint" id="watch-cost"></p>
+        <label for="watch-target">Alert me at or under (optional)</label>
+        <input id="watch-target" type="number" min="1" placeholder="Target price" />
+        <p class="hint" id="watch-drop"></p>
+        <div class="actions">
+          <button class="btn btn-ghost" value="cancel" type="submit">Cancel</button>
+          <button class="btn btn-primary" value="save" type="submit">Watch</button>
         </div>
       </form>
     </dialog>

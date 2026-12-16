@@ -42,6 +42,31 @@ npm start
 
 Every response is cached on disk in `.data/cache/`. Repeating a search with the same parameters is free and instant; use **Refresh** to spend a credit and fetch again. The app opens empty every time; the **Library** tab lists everything cached and reopens it for free. The counter in the top bar shows live calls in total (hover for this session).
 
+## Price alerts (optional, off by default)
+
+Fare Watch can watch a route for you: it repeats the calendar call for a saved window on a schedule and alerts you when the cheapest pair gets cheaper. It is a feature flag, off unless you turn it on, so the app works exactly as above without it.
+
+Turn it on in a `.env` file next to `package.json` and restart `npm start`:
+
+```sh
+FARE_WATCH_ALERTS=on
+SEARCHAPI_API_KEY=your_key        # required: checks run in the background, without the browser
+ALERT_INTERVAL_HOURS=12           # optional, 1 to 168, default 12
+ALERT_DROP_PERCENT=5              # optional, default 5
+ALERT_WEBHOOK_URL=https://ntfy.sh/your-private-topic   # optional
+```
+
+With the flag on, the grid gets a **Watch** button and a **Watches** tab appears.
+
+1. Search a window, click **Watch** and, if you want, set a target price. The grid you are looking at becomes the baseline, read from the cache, so saving a watch is free.
+2. While the app is running, each watch is checked every `ALERT_INTERVAL_HOURS`: **1 credit per watch per check**, about 2 credits a day per watch at the default. A laptop that slept past a check catches up when it wakes. Up to 10 watches.
+3. You get an alert when the cheapest pair is at or under your target (again only if it keeps falling), or when it dropped `ALERT_DROP_PERCENT` or more since the previous check. Alerts show in the **Watches** tab and in the terminal, and go to `ALERT_WEBHOOK_URL` if you set one.
+4. Dates already in the past are skipped; once the whole window is over the watch stops checking and spends nothing. **Check now** runs a check on demand (1 credit); **Open** reopens the last grid for free.
+
+The webhook gets plain text, which works with [ntfy.sh](https://ntfy.sh) (push to your phone, no account; pick a topic name nobody would guess). Slack incoming webhooks and Discord webhooks get the JSON they expect. Watches live in `.data/watches.json`.
+
+Alerts compare prices between checks: they say a price moved, not where it is going next.
+
 ## Which APIs it calls
 
 | What you do | Engine | Cost |
@@ -52,6 +77,7 @@ Every response is cached on disk in `.data/cache/`. Repeating a search with the 
 | Pick an outbound to see returns | `google_flights` with `departure_token` | 1 credit |
 | See booking options | `google_flights` with `booking_token` | 1 credit |
 | Find deals from an airport | `google_flights_deals` | 1 credit |
+| Check a watch (price alerts, if on) | `google_flights_calendar` | 1 credit per watch per check |
 
 Every panel has a **Raw API response** section so you can see exactly what SearchApi returned.
 
@@ -68,7 +94,7 @@ SearchApi returns the structured data: the calendar, the itineraries, price insi
 
 ## Keys and local data
 
-The server listens on `127.0.0.1` only. The API key is never written to disk by the app; cached responses in `.data/` include the request parameters (route, dates, filters) but not the key. `.data/` and `.env` are ignored by Git. Do not expose this server with a public tunnel.
+The server listens on `127.0.0.1` only. The API key is never written to disk by the app (price alerts read it from `.env`, which you write); cached responses in `.data/` include the request parameters (route, dates, filters) but not the key. `.data/` and `.env` are ignored by Git. Do not expose this server with a public tunnel.
 
 ## Development
 
@@ -79,7 +105,8 @@ npm run check
 
 - `public/`: browser interface (`index.html`, `app.js`, `styles.css`); `lib/grid.mjs` (grid math) and `lib/insights.mjs` (typical-range comparison, trend, buy-or-wait rule), both pure and unit-tested
 - `server/searchapi.mjs`: SearchApi client with disk cache and usage counter
-- `server/routes.mjs`: the local JSON API (`/api/status`, `/api/search`, `/api/library`)
+- `server/routes.mjs`: the local JSON API (`/api/status`, `/api/search`, `/api/library`, and `/api/watches` when price alerts are on)
+- `server/alerts.mjs`: price alerts behind the `FARE_WATCH_ALERTS` flag: the rules (pure, unit-tested), the watch store and the scheduler
 - `scripts/start.mjs`: static server plus API
 - `scripts/build-airports.mjs`: regenerates `public/data/airports.json`, the offline autocomplete list, from the MIT-licensed [mwgg/Airports](https://github.com/mwgg/Airports) dataset (`npm run airports`)
 - `tests/`: unit tests with fake responses
