@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import { readFile, stat } from "node:fs/promises";
 import { SearchApiClient } from "../server/searchapi.mjs";
 import { createRoutes } from "../server/routes.mjs";
+import { AlertService, alertsConfig } from "../server/alerts.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const publicDir = path.join(root, "public");
@@ -23,7 +24,28 @@ try {
 
 const client = new SearchApiClient({ dataDir });
 await client.init();
-const handleApi = createRoutes({ client, envKeyPresent: Boolean(process.env.SEARCHAPI_API_KEY) });
+
+// Price alerts: feature flag, off unless FARE_WATCH_ALERTS=on (see README).
+const alertConfig = alertsConfig();
+let alerts = null;
+if (alertConfig.enabled) {
+  alerts = new AlertService({ client, dataDir, config: alertConfig });
+  await alerts.init();
+}
+const alertsStatus = {
+  enabled: alertConfig.enabled,
+  reason: alertConfig.reason,
+  intervalHours: alertConfig.intervalHours,
+  dropPercent: alertConfig.dropPercent,
+  webhook: Boolean(alertConfig.webhookUrl),
+};
+
+const handleApi = createRoutes({
+  client,
+  envKeyPresent: Boolean(process.env.SEARCHAPI_API_KEY),
+  alerts,
+  alertsStatus,
+});
 
 const types = {
   ".html": "text/html; charset=utf-8",
@@ -72,4 +94,13 @@ server.listen(port, host, () => {
       : "No SearchApi key in the environment: connect one in the browser.",
   );
   console.log(`Cached responses live in ${dataDir}`);
+  if (alerts) {
+    console.log(
+      `Price alerts on: checking watches every ${alertConfig.intervalHours} h (1 credit per watch per check)` +
+        (alertConfig.webhookUrl ? ", alerts also go to your webhook." : "."),
+    );
+    alerts.start();
+  } else if (alertConfig.flag) {
+    console.log(`Price alerts are on but not running: ${alertConfig.reason}`);
+  }
 });

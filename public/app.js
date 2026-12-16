@@ -25,6 +25,9 @@ const state = {
   deals: null,
   insights: null, // { range, level, dates } from the latest flights call on the current route
   locations: { origin: [], dest: [] }, // [{ id, label }], up to MAX_LOCATIONS each
+  alerts: { enabled: false }, // price alerts feature flag, from /api/status
+  watches: [],
+  seenAlertAt: "", // newest alert already shown, for the tab badge
 };
 
 /* ---------- API ---------- */
@@ -48,8 +51,10 @@ async function loadStatus() {
     const res = await fetch("/api/status");
     const body = await res.json();
     state.envKey = Boolean(body.envKey);
+    state.alerts = body.alerts || { enabled: false };
     renderUsage(body.usage);
     renderKeyState();
+    setupAlerts();
   } catch {
     // server not reachable yet
   }
@@ -103,6 +108,7 @@ function showTab(name) {
   document.querySelectorAll(".tab").forEach((t) => t.classList.toggle("is-active", t.dataset.tab === name));
   document.querySelectorAll(".view").forEach((v) => v.classList.toggle("is-active", v.id === `view-${name}`));
   if (name === "library") renderLibrary();
+  if (name === "watches") loadWatches({ markSeen: true });
 }
 
 document.querySelectorAll(".tab").forEach((t) => t.addEventListener("click", () => showTab(t.dataset.tab)));
@@ -1124,6 +1130,177 @@ async function openLibraryItem(item) {
     await searchDeals({ params: p });
   }
 }
+
+/* ---------- Watches (price alerts feature flag) ---------- */
+
+function setupAlerts() {
+  const on = Boolean(state.alerts.enabled);
+  $("watches-tab").hidden = !on;
+  $("watch-btn").hidden = !on;
+  if (!on) return;
+  $("watch-btn").title = `Check this window every ${state.alerts.intervalHours} h · 1 credit per check`;
+  loadWatches();
+  setInterval(() => loadWatches(), 5 * 60_000); // reading watches is free
+}
+
+async function watchesApi(path = "", method = "GET", body) {
+  const init = { method };
+  if (body !== undefined) {
+    init.headers = { "Content-Type": "application/json" };
+    init.body = JSON.stringify(body);
+  }
+  const res = await fetch(`/api/watches${path}`, init);
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.error || `Request failed (${res.status})`);
+  if (data.usage) renderUsage(data.usage);
+  if (data.watches) state.watches = data.watches;
+  return data;
+}
+
+function newestAlertAt() {
+  return state.watches.reduce((max, w) => (w.events?.[0]?.at > max ? w.events[0].at : max), "");
+}
+
+async function loadWatches({ markSeen = false } = {}) {
+  try {
+    await watchesApi();
+    $("watches-error").hidden = true;
+  } catch (e) {
+    $("watches-error").textContent = e.message;
+    $("watches-error").hidden = false;
+    return;
+  }
+  const newest = newestAlertAt();
+  if (markSeen || !state.seenAlertAt) state.seenAlertAt = newest || state.seenAlertAt || "0";
+  const fresh = state.watches.reduce(
+    (n, w) => n + (w.events || []).filter((ev) => ev.at > state.seenAlertAt).length,
+    0,
+  );
+  $("watches-tab").textContent = fresh ? `Watches · ${fresh} new` : "Watches";
+  if ($("view-watches").classList.contains("is-active")) renderWatches();
+}
+
+function windowLabel(p) {
+  const out = `${shortDate(p.outbound_date_start || p.outbound_date)}–${shortDate(p.outbound_date_end || p.outbound_date)}`;
+  if (p.flight_type === "one_way") return `depart ${out} · one way`;
+  const ret = `${shortDate(p.return_date_start || p.return_date)}–${shortDate(p.return_date_end || p.return_date)}`;
+  return `depart ${out} · return ${ret}`;
+}
+
+function when(iso) {
+  return new Date(iso).toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+}
+
+function renderWatches() {
+  const a = state.alerts;
+  $("watches-meta").textContent = `Checked every ${a.intervalHours} h while the app runs · 1 credit per watch per check · alerts on a ${a.dropPercent}% drop or at your target${
+    a.webhook ? " · webhook on" : ""
+  }`;
+  const box = $("watches");
+  if (!state.watches.length) {
+    box.innerHTML = `<p class="empty">No watches yet. Search a route on the Calendar tab, then click Watch on the grid.</p>`;
+    return;
+  }
+  box.innerHTML = state.watches
+    .map((w, i) => {
+      const p = w.params;
+      const cur = p.currency || "USD";
+      const lc = w.lastCheck;
+      const low = lc?.lowest;
+      const price = low
+        ? `<strong>${esc(formatMoney(low.price, cur))}</strong> <span class="kv">${esc(shortDate(low.departure))}${
+            low.return ? ` → ${esc(shortDate(low.return))}` : ""
+          }</span>`
+        : `<span class="kv">not checked yet</span>`;
+      const status = w.expired
+        ? "window is over, no more checks"
+        : `${lc ? `checked ${esc(when(lc.at))}` : "never checked"} · next ${esc(when(w.nextCheckAt))}`;
+      const events = (w.events || [])
+        .slice(0, 3)
+        .map((ev) => `<li${ev.at > state.seenAlertAt ? ' class="is-new"' : ""}><span class="when">${esc(when(ev.at))}</span> ${esc(ev.body)}${
+          ev.delivered && ev.delivered !== "sent" ? ` <span class="kv">(${esc(ev.delivered)})</span>` : ""
+        }</li>`)
+        .join("");
+      return `<div class="watch" data-i="${i}">
+        <div class="watch-main">
+          <div class="kind">${esc(routeLabel(p))}</div>
+          <div class="kv">${esc(windowLabel(p))}${w.target ? ` · target ${esc(formatMoney(w.target, cur))}` : ""}</div>
+          <div class="watch-price">${price}</div>
+          <div class="kv">${status}</div>
+          ${lc?.error ? `<p class="error">${esc(lc.error)}</p>` : ""}
+          ${events ? `<ul class="watch-events">${events}</ul>` : ""}
+        </div>
+        <div class="actions">
+          <button class="btn btn-ghost btn-small" type="button" data-action="open" title="Reopen the last grid · free">Open</button>
+          <button class="btn btn-ghost btn-small" type="button" data-action="check" title="Check now · 1 credit"${w.expired ? " disabled" : ""}>Check now</button>
+          <button class="btn btn-ghost btn-small" type="button" data-action="remove">Remove</button>
+        </div>
+      </div>`;
+    })
+    .join("");
+  box.querySelectorAll(".watch").forEach((row) => {
+    const w = state.watches[Number(row.dataset.i)];
+    row.querySelector("[data-action='open']").addEventListener("click", () => {
+      const params = w.lastCheck?.params || w.params;
+      showTab("calendar");
+      fillFormFromParams(params);
+      searchCalendar({ params });
+    });
+    row.querySelector("[data-action='check']").addEventListener("click", async (e) => {
+      const b = e.currentTarget;
+      b.disabled = true;
+      b.textContent = "Checking…";
+      try {
+        await watchesApi(`/${w.id}/check`, "POST", {});
+      } catch (err) {
+        $("watches-error").textContent = err.message;
+        $("watches-error").hidden = false;
+      }
+      state.seenAlertAt = newestAlertAt() || state.seenAlertAt;
+      renderWatches();
+    });
+    row.querySelector("[data-action='remove']").addEventListener("click", async (e) => {
+      const b = e.currentTarget;
+      if (b.dataset.armed !== "1") {
+        b.dataset.armed = "1";
+        b.textContent = "Remove?";
+        return;
+      }
+      await watchesApi(`/${w.id}`, "DELETE");
+      renderWatches();
+    });
+  });
+}
+
+$("watch-btn").addEventListener("click", () => {
+  if (!state.calendar) return;
+  const p = state.calendar.params;
+  const cur = p.currency || "USD";
+  const a = state.alerts;
+  $("watch-route").textContent = `${routeLabel(p)} · ${windowLabel(p)}`;
+  $("watch-cost").textContent = `Checked every ${a.intervalHours} h while the app is running: about ${Math.ceil(24 / a.intervalHours)} credit${
+    Math.ceil(24 / a.intervalHours) === 1 ? "" : "s"
+  } a day. Checks stop once the window is over.`;
+  $("watch-drop").textContent = `You also get an alert when the cheapest pair drops ${a.dropPercent}% or more between checks.${
+    state.grid?.min != null ? ` Cheapest now: ${formatMoney(state.grid.min, cur)}.` : ""
+  }`;
+  $("watch-target").value = "";
+  $("watch-dialog").showModal();
+  $("watch-target").focus();
+});
+
+$("watch-dialog").addEventListener("close", async () => {
+  if ($("watch-dialog").returnValue !== "save" || !state.calendar) return;
+  const btn = $("watch-btn");
+  try {
+    await watchesApi("", "POST", { params: state.calendar.params, target: $("watch-target").value || null });
+    btn.textContent = "Watching ✓";
+    setTimeout(() => (btn.textContent = "Watch"), 2500);
+  } catch (e) {
+    $("calendar-error").textContent = e.message;
+    $("calendar-error").hidden = false;
+  }
+});
 
 /* ---------- Boot ---------- */
 

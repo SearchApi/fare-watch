@@ -1045,3 +1045,59 @@ dialog::backdrop {
     height: 120px;
   }
 }
+
+/* Watches (price alerts feature flag) */
+.watch {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 12px 14px;
+  margin-bottom: 8px;
+}
+
+.watch .kind {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--indigo);
+}
+
+.watch-price {
+  margin: 6px 0 2px;
+  font-size: 15px;
+}
+
+.watch-price strong {
+  font-size: 18px;
+  font-weight: 800;
+}
+
+.watch-events {
+  list-style: none;
+  margin: 8px 0 0;
+  padding: 0;
+  font-size: 12px;
+  color: var(--ink-2);
+}
+
+.watch-events li {
+  padding: 3px 0;
+}
+
+.watch-events li.is-new {
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.watch-events .when {
+  color: var(--ink-3);
+  margin-right: 4px;
+}
+
+@media (max-width: 720px) {
+  .watch {
+    flex-direction: column;
+  }
+}
